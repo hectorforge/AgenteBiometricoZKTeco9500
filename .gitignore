@@ -1,0 +1,38 @@
+## Visual Studio / IDE
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Compilación de .NET
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Ll]og/
+[Ll]ogs/
+
+## NuGet y paquetes
+*.nupkg
+*.snupkg
+**/packages/*
+!**/packages/build/
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+## Archivos sensibles / configuración local
+appsettings.Development.json
+appsettings.Local.json
+*.env
+
+## Dependencias locales / SDKs externos
+# Si dentro de dependencies/ hay DLLs o instaladores pesados que no quieres subir:
+# dependencies/*.exe
+# dependencies/*.msi
