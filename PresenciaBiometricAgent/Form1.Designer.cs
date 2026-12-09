@@ -39,13 +39,16 @@ namespace PresenciaBiometricAgent
         private Label lblRightHeader;
         private Label lblApiUrl;
         private TextBox txtApiUrl;
-        private Label lblStudentId;
-        private TextBox txtStudentId;
+        private Button btnSession;
+        private Label lblStudentCode;
+        private TextBox txtStudentCode;
         private Label lblFingerSlot;
         private ComboBox cmbFingerSlot;
-        private Label lblTemplatePreview;
-        private TextBox txtTemplatePreview;
-        private Button btnCaptureAndSend;
+        private Label lblEnrollmentReview;
+        private TextBox txtEnrollmentReview;
+        private Button btnStartEnrollment;
+        private Button btnSaveEnrollment;
+        private Button btnRepeatCapture;
         private Button btnClearForm;
 
         // Panel inferior: Bitácora / Logs
@@ -365,7 +368,7 @@ namespace PresenciaBiometricAgent
 
             this.lblRightHeader = new Label
             {
-                Text = "Empadronamiento y Envío a API",
+                Text = "Empadronamiento biométrico",
                 ForeColor = textPrimary,
                 Font = fontSection,
                 AutoSize = true,
@@ -385,27 +388,40 @@ namespace PresenciaBiometricAgent
             {
                 Text = "http://localhost:8080",
                 Location = new Point(14, 70),
-                Size = new Size(504, 26),
+                Size = new Size(358, 26),
                 BackColor = bgInput,
                 ForeColor = textPrimary,
                 Font = fontMono,
                 BorderStyle = BorderStyle.FixedSingle
             };
 
-            this.lblStudentId = new Label
+            this.btnSession = new Button
             {
-                Text = "ID del Estudiante (studentId)",
+                Text = "Iniciar sesión",
+                Location = new Point(384, 67),
+                Size = new Size(134, 32),
+                BackColor = accentSlate,
+                ForeColor = textPrimary,
+                FlatStyle = FlatStyle.Flat,
+                Font = fontButton,
+                Cursor = Cursors.Hand
+            };
+            this.btnSession.FlatAppearance.BorderSize = 0;
+
+            this.lblStudentCode = new Label
+            {
+                Text = "Código de estudiante",
                 ForeColor = textMuted,
                 Font = fontLabel,
                 AutoSize = true,
                 Location = new Point(14, 108)
             };
 
-            this.txtStudentId = new TextBox
+            this.txtStudentCode = new TextBox
             {
-                PlaceholderText = "Ej. 1024",
+                PlaceholderText = "Ingrese el código de estudiante",
                 Location = new Point(14, 130),
-                Size = new Size(240, 26),
+                Size = new Size(302, 26),
                 BackColor = bgInput,
                 ForeColor = textPrimary,
                 Font = fontMono,
@@ -414,59 +430,49 @@ namespace PresenciaBiometricAgent
 
             this.lblFingerSlot = new Label
             {
-                Text = "Dedo / Índice",
+                Text = "Dedo",
                 ForeColor = textMuted,
                 Font = fontLabel,
                 AutoSize = true,
-                Location = new Point(272, 108)
+                Location = new Point(328, 108)
             };
 
             this.cmbFingerSlot = new ComboBox
             {
-                Location = new Point(272, 130),
-                Size = new Size(246, 26),
+                Location = new Point(328, 130),
+                Size = new Size(190, 26),
                 BackColor = bgInput,
                 ForeColor = textPrimary,
                 Font = fontLabel,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
-            this.cmbFingerSlot.Items.AddRange(new object[]
+            this.lblEnrollmentReview = new Label
             {
-                "Índice derecho",
-                "Pulgar derecho",
-                "Medio derecho",
-                "Índice izquierdo",
-                "Pulgar izquierdo"
-            });
-            this.cmbFingerSlot.SelectedIndex = 0;
-
-            this.lblTemplatePreview = new Label
-            {
-                Text = "Template capturado (Base64)",
+                Text = "Datos del empadronamiento",
                 ForeColor = textMuted,
                 Font = fontLabel,
                 AutoSize = true,
                 Location = new Point(14, 168)
             };
 
-            this.txtTemplatePreview = new TextBox
+            this.txtEnrollmentReview = new TextBox
             {
                 Location = new Point(14, 190),
                 Size = new Size(504, 82),
                 BackColor = bgInput,
-                ForeColor = textMuted,
-                Font = fontMono,
+                ForeColor = textPrimary,
+                Font = fontLabel,
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
                 BorderStyle = BorderStyle.FixedSingle
             };
 
-            this.btnCaptureAndSend = new Button
+            this.btnStartEnrollment = new Button
             {
-                Text = "Capturar y Enviar al Backend",
+                Text = "Iniciar empadronamiento",
                 Location = new Point(14, 294),
-                Size = new Size(340, 40),
+                Size = new Size(208, 40),
                 BackColor = accentGreen,
                 ForeColor = Color.FromArgb(15, 23, 42),
                 FlatStyle = FlatStyle.Flat,
@@ -474,13 +480,41 @@ namespace PresenciaBiometricAgent
                 Cursor = Cursors.Hand,
                 Enabled = false
             };
-            this.btnCaptureAndSend.FlatAppearance.BorderSize = 0;
+            this.btnStartEnrollment.FlatAppearance.BorderSize = 0;
+
+            this.btnSaveEnrollment = new Button
+            {
+                Text = "Guardar empadronamiento",
+                Location = new Point(14, 294),
+                Size = new Size(208, 40),
+                BackColor = accentGreen,
+                ForeColor = Color.FromArgb(15, 23, 42),
+                FlatStyle = FlatStyle.Flat,
+                Font = fontButton,
+                Cursor = Cursors.Hand,
+                Visible = false
+            };
+            this.btnSaveEnrollment.FlatAppearance.BorderSize = 0;
+
+            this.btnRepeatCapture = new Button
+            {
+                Text = "Repetir captura",
+                Location = new Point(230, 294),
+                Size = new Size(124, 40),
+                BackColor = accentSlate,
+                ForeColor = textPrimary,
+                FlatStyle = FlatStyle.Flat,
+                Font = fontButton,
+                Cursor = Cursors.Hand,
+                Visible = false
+            };
+            this.btnRepeatCapture.FlatAppearance.BorderSize = 0;
 
             this.btnClearForm = new Button
             {
                 Text = "Limpiar",
-                Location = new Point(366, 294),
-                Size = new Size(152, 40),
+                Location = new Point(362, 294),
+                Size = new Size(120, 40),
                 BackColor = accentSlate,
                 ForeColor = textPrimary,
                 FlatStyle = FlatStyle.Flat,
@@ -492,13 +526,16 @@ namespace PresenciaBiometricAgent
             this.pnlRightCard.Controls.Add(this.lblRightHeader);
             this.pnlRightCard.Controls.Add(this.lblApiUrl);
             this.pnlRightCard.Controls.Add(this.txtApiUrl);
-            this.pnlRightCard.Controls.Add(this.lblStudentId);
-            this.pnlRightCard.Controls.Add(this.txtStudentId);
+            this.pnlRightCard.Controls.Add(this.btnSession);
+            this.pnlRightCard.Controls.Add(this.lblStudentCode);
+            this.pnlRightCard.Controls.Add(this.txtStudentCode);
             this.pnlRightCard.Controls.Add(this.lblFingerSlot);
             this.pnlRightCard.Controls.Add(this.cmbFingerSlot);
-            this.pnlRightCard.Controls.Add(this.lblTemplatePreview);
-            this.pnlRightCard.Controls.Add(this.txtTemplatePreview);
-            this.pnlRightCard.Controls.Add(this.btnCaptureAndSend);
+            this.pnlRightCard.Controls.Add(this.lblEnrollmentReview);
+            this.pnlRightCard.Controls.Add(this.txtEnrollmentReview);
+            this.pnlRightCard.Controls.Add(this.btnStartEnrollment);
+            this.pnlRightCard.Controls.Add(this.btnSaveEnrollment);
+            this.pnlRightCard.Controls.Add(this.btnRepeatCapture);
             this.pnlRightCard.Controls.Add(this.btnClearForm);
 
             this.tlpMain.Controls.Add(this.pnlLeftCard, 0, 0);
@@ -509,7 +546,10 @@ namespace PresenciaBiometricAgent
             this.btnCloseReader.Click += new System.EventHandler(this.btnCloseReader_Click);
             this.btnSaveBmp.Click += new System.EventHandler(this.btnSaveBmp_Click);
             this.btnCheckBackend.Click += new System.EventHandler(this.btnCheckBackend_Click);
-            this.btnCaptureAndSend.Click += new System.EventHandler(this.btnCaptureAndSend_Click);
+            this.btnSession.Click += new System.EventHandler(this.btnSession_Click);
+            this.btnStartEnrollment.Click += new System.EventHandler(this.btnStartEnrollment_Click);
+            this.btnSaveEnrollment.Click += new System.EventHandler(this.btnSaveEnrollment_Click);
+            this.btnRepeatCapture.Click += new System.EventHandler(this.btnRepeatCapture_Click);
             this.btnClearForm.Click += new System.EventHandler(this.btnClearForm_Click);
             this.btnClearLogs.Click += new System.EventHandler(this.btnClearLogs_Click);
             this.Load += new System.EventHandler(this.Form1_Load);

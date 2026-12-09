@@ -24,6 +24,11 @@ namespace PresenciaBiometricAgent
         private volatile bool _isRegistering;
         private volatile bool _isSending;
         private volatile bool _sdkInitialized;
+        private bool _isContactingBackend;
+        private EnrollmentTarget? _enrollmentTarget;
+        private byte[]? _pendingTemplate;
+        private bool _enrollmentSaved;
+        private BackendSession? _session;
 
         private byte[]? _fpBuffer;
         private int _fpWidth;
@@ -33,16 +38,31 @@ namespace PresenciaBiometricAgent
         private readonly byte[] _capTmp = new byte[TEMPLATE_CAPACITY];
         private int _cbCapTmp = TEMPLATE_CAPACITY;
         private readonly byte[] _regTmp = new byte[TEMPLATE_CAPACITY];
-        private int _cbRegTmp;
         private int _registerCount;
 
         private readonly object _stateLock = new();
         private byte[]? _lastImage;
         private byte[]? _lastTemplate;
 
+        private sealed record FingerOption(string Label, string Code)
+        {
+            public override string ToString() => Label;
+        }
+
+        private sealed record EnrollmentTarget(string StudentCode, string StudentName, FingerOption Finger, string OperatorCode);
+
         public Form1()
         {
             InitializeComponent();
+            cmbFingerSlot.Items.AddRange([
+                new FingerOption("Índice derecho", "RIGHT_INDEX"),
+                new FingerOption("Pulgar derecho", "RIGHT_THUMB"),
+                new FingerOption("Medio derecho", "RIGHT_MIDDLE"),
+                new FingerOption("Índice izquierdo", "LEFT_INDEX"),
+                new FingerOption("Pulgar izquierdo", "LEFT_THUMB")
+            ]);
+            cmbFingerSlot.SelectedIndex = 0;
+
             for (int i = 0; i < REGISTER_FINGER_COUNT; i++)
             {
                 _regTmps[i] = new byte[TEMPLATE_CAPACITY];
@@ -148,7 +168,8 @@ namespace PresenciaBiometricAgent
                 return;
             }
 
-            btnCheckBackend.Enabled = false;
+            _isContactingBackend = true;
+            UpdateUiState();
             SetBackendStatus(null, "Backend: Verificando...");
             try
             {
@@ -164,59 +185,191 @@ namespace PresenciaBiometricAgent
             }
             finally
             {
-                btnCheckBackend.Enabled = true;
+                _isContactingBackend = false;
+                UpdateUiState();
             }
         }
 
-        private void btnCaptureAndSend_Click(object sender, EventArgs e)
+        private async void btnSession_Click(object sender, EventArgs e)
         {
+            _isContactingBackend = true;
+            UpdateUiState();
+            try
+            {
+                if (_session is { } session)
+                {
+                    _session = null;
+                    SetBackendStatus(null, "Sin sesión");
+                    using var client = new BackendClient(txtApiUrl.Text.Trim());
+                    var (ok, message) = await client.LogoutAsync(session.RefreshToken);
+                    if (ok) LogInfo(message);
+                    else LogWarn($"Sesión local cerrada. {message}");
+                    return;
+                }
+
+                using var dialog = new LoginDialog();
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                SetBackendStatus(null, "Iniciando sesión...");
+                using var loginClient = new BackendClient(txtApiUrl.Text.Trim());
+                var (signedIn, loginMessage) = await loginClient.LoginAsync(dialog.Username, dialog.Password);
+                if (IsDisposed) return;
+
+                _session = signedIn;
+                SetBackendStatus(signedIn != null, signedIn != null ? "Sesión iniciada" : "Inicio de sesión fallido");
+                if (signedIn != null) LogInfo(loginMessage);
+                else LogWarn(loginMessage);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                SetBackendStatus(false, "Error de sesión");
+                LogError("No se pudo completar la solicitud de sesión.", ex);
+            }
+            finally
+            {
+                _isContactingBackend = false;
+                if (!IsDisposed) UpdateUiState();
+            }
+        }
+
+        private async void btnStartEnrollment_Click(object sender, EventArgs e)
+        {
+            if (_enrollmentSaved)
+            {
+                ClearForm();
+                return;
+            }
+
             if (_devHandle == IntPtr.Zero)
             {
                 LogWarn("Conecte el lector antes de capturar.");
                 return;
             }
 
-            if (!long.TryParse(txtStudentId.Text.Trim(), out long studentId) || studentId <= 0)
+            var session = _session;
+            if (session == null || session.ExpiresAt <= DateTimeOffset.UtcNow)
             {
-                LogWarn("Ingrese un studentId numérico válido.");
-                txtStudentId.Focus();
+                LogWarn(session == null ? "Pulse Iniciar sesión para buscar al estudiante y enviar la huella."
+                    : "La sesión expiró. Cierre sesión y vuelva a ingresar.");
+                btnSession.Focus();
                 return;
             }
 
-            lock (_stateLock)
+            string studentCode = txtStudentCode.Text.Trim();
+            if (studentCode.Length == 0)
             {
-                _isRegistering = true;
-                _registerCount = 0;
-                _cbRegTmp = 0;
-                Array.Clear(_regTmp, 0, _regTmp.Length);
-                for (int i = 0; i < REGISTER_FINGER_COUNT; i++)
-                {
-                    Array.Clear(_regTmps[i], 0, _regTmps[i].Length);
-                }
+                LogWarn("Ingrese el código de estudiante.");
+                txtStudentCode.Focus();
+                return;
             }
 
-            txtTemplatePreview.Text = string.Empty;
-            SetCaptureState($"Coloque el mismo dedo {REGISTER_FINGER_COUNT} veces", Color.FromArgb(245, 158, 11));
-            LogInfo($"Inicio de empadronamiento para studentId={studentId}, dedo={cmbFingerSlot.SelectedItem}. Coloque el dedo {REGISTER_FINGER_COUNT} veces.");
+            _isContactingBackend = true;
             UpdateUiState();
+            SetCaptureState("Buscando estudiante...", Color.FromArgb(245, 158, 11));
+            try
+            {
+                using var client = new BackendClient(txtApiUrl.Text.Trim(), session.AccessToken);
+                var (student, message) = await client.FindStudentByCodeAsync(studentCode);
+                if (IsDisposed) return;
+
+                if (student == null)
+                {
+                    SetCaptureState("No se pudo identificar al estudiante", Color.FromArgb(239, 68, 68));
+                    LogWarn(message);
+                    return;
+                }
+
+                string studentName = $"{student.FirstNames} {student.LastNames}".Trim();
+                var confirm = MessageBox.Show(this, $"¿Empadronar a {studentName} ({studentCode})?",
+                    "Confirmar estudiante", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (confirm == DialogResult.Yes)
+                    StartCapture(new EnrollmentTarget(studentCode, studentName,
+                        (FingerOption)cmbFingerSlot.SelectedItem!, session.Username));
+                else
+                    SetCaptureState("Empadronamiento cancelado", Color.FromArgb(245, 158, 11));
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                SetCaptureState("Error al buscar al estudiante", Color.FromArgb(239, 68, 68));
+                LogError("No se pudo consultar el código de estudiante.", ex);
+            }
+            finally
+            {
+                _isContactingBackend = false;
+                if (!IsDisposed) UpdateUiState();
+            }
+        }
+
+        private void StartCapture(EnrollmentTarget target)
+        {
+            ResetCapture();
+            _enrollmentTarget = target;
+            _isRegistering = true;
+            ShowEnrollmentReview(target, $"0 de {REGISTER_FINGER_COUNT} lecturas");
+            SetCaptureState("Coloque el dedo para la primera lectura", Color.FromArgb(245, 158, 11));
+            LogInfo($"Inicio de empadronamiento para el código {target.StudentCode}, dedo={target.Finger.Label}.");
+            UpdateUiState();
+        }
+
+        private void ResetCapture()
+        {
+            _isRegistering = false;
+            _registerCount = 0;
+            _enrollmentTarget = null;
+            _enrollmentSaved = false;
+            if (_pendingTemplate != null)
+            {
+                Array.Clear(_pendingTemplate);
+                _pendingTemplate = null;
+            }
+            ClearSampleBuffers();
+            txtEnrollmentReview.Clear();
+        }
+
+        private void ClearSampleBuffers()
+        {
+            Array.Clear(_regTmp);
+            foreach (byte[] sample in _regTmps)
+                Array.Clear(sample);
+        }
+
+        private void btnRepeatCapture_Click(object sender, EventArgs e)
+        {
+            if (_enrollmentTarget is { } target && _pendingTemplate != null && !_isSending
+                && !_isContactingBackend && _devHandle != IntPtr.Zero)
+            {
+                StartCapture(target);
+            }
         }
 
         private void btnClearForm_Click(object sender, EventArgs e)
         {
-            txtStudentId.Clear();
-            txtTemplatePreview.Clear();
-            cmbFingerSlot.SelectedIndex = 0;
-            _isRegistering = false;
-            _registerCount = 0;
-            _cbRegTmp = 0;
-            lock (_stateLock)
+            if (_isSending || _isContactingBackend) return;
+
+            if (_isRegistering || _pendingTemplate != null)
             {
-                _lastTemplate = null;
+                ResetCapture();
+                SetCaptureState("Captura cancelada", Color.FromArgb(245, 158, 11));
+                LogInfo("Se descartaron las lecturas del empadronamiento.");
+                UpdateUiState();
+                return;
             }
+
+            ClearForm();
+        }
+
+        private void ClearForm()
+        {
+            ResetCapture();
+            txtStudentCode.Clear();
+            cmbFingerSlot.SelectedIndex = 0;
             SetCaptureState(_devHandle != IntPtr.Zero ? "Lector listo. Esperando huella" : "Esperando inicialización",
                 _devHandle != IntPtr.Zero ? Color.FromArgb(16, 185, 129) : Color.FromArgb(245, 158, 11));
             LogInfo("Formulario limpiado.");
             UpdateUiState();
+            txtStudentCode.Focus();
         }
 
         private void btnClearLogs_Click(object sender, EventArgs e)
@@ -377,6 +530,8 @@ namespace PresenciaBiometricAgent
 
         private void HandleCapturedFingerprint()
         {
+            if (_pendingTemplate != null || _enrollmentSaved) return;
+
             byte[]? image;
             byte[]? template;
             int cbCap;
@@ -402,7 +557,7 @@ namespace PresenciaBiometricAgent
                 if (!registering)
                 {
                     // Modo normal: solo mostrar captura
-                    if (!_isSending)
+                    if (!_isSending && !_isContactingBackend)
                     {
                         SetCaptureState("Huella capturada. Lista para empadronar.", Color.FromArgb(16, 185, 129));
                     }
@@ -419,6 +574,8 @@ namespace PresenciaBiometricAgent
 
         private void ProcessEnrollmentCapture(byte[] template, int cbCap, int regCount)
         {
+            if (_enrollmentTarget is not { } target) return;
+
             // Evitar duplicados obvios en DB del SDK si ya existieran
             if (_dbHandle != IntPtr.Zero)
             {
@@ -448,6 +605,7 @@ namespace PresenciaBiometricAgent
             if (regCount < REGISTER_FINGER_COUNT)
             {
                 SetCaptureState($"Captura {regCount}/{REGISTER_FINGER_COUNT}. Coloque el dedo nuevamente.", Color.FromArgb(245, 158, 11));
+                ShowEnrollmentReview(target, $"{regCount} de {REGISTER_FINGER_COUNT} lecturas");
                 LogInfo($"Muestra {regCount}/{REGISTER_FINGER_COUNT} capturada.");
                 return;
             }
@@ -459,71 +617,81 @@ namespace PresenciaBiometricAgent
             int mergeRet = zkfp2.DBMerge(_dbHandle, _regTmps[0], _regTmps[1], _regTmps[2], _regTmp, ref cbRegTmp);
             if (mergeRet != zkfp.ZKFP_ERR_OK)
             {
+                ResetCapture();
                 SetCaptureState($"Error al combinar muestras (ret={mergeRet})", Color.FromArgb(239, 68, 68));
                 LogError($"DBMerge falló con ret={mergeRet}.");
                 UpdateUiState();
                 return;
             }
 
-            _cbRegTmp = cbRegTmp;
             byte[] merged = new byte[cbRegTmp];
             Array.Copy(_regTmp, merged, cbRegTmp);
+            PrepareEnrollment(target, merged);
+        }
 
-            lock (_stateLock) { _lastTemplate = merged; }
-
-            string base64 = Convert.ToBase64String(merged);
-            txtTemplatePreview.Text = base64.Length > 400 ? base64[..400] + "..." : base64;
-            SetCaptureState("Template generado. Enviando al backend...", Color.FromArgb(59, 130, 246));
-            LogInfo($"Template combinado correctamente ({cbRegTmp} bytes).");
-
-            // Enviar al backend async
-            _ = SendEnrollmentAsync(merged);
+        private void PrepareEnrollment(EnrollmentTarget target, byte[] template)
+        {
+            _pendingTemplate = template;
+            ClearSampleBuffers();
+            ShowEnrollmentReview(target, $"{REGISTER_FINGER_COUNT} de {REGISTER_FINGER_COUNT} lecturas. Pendiente de guardar.");
+            SetCaptureState("Huella lista para guardar", Color.FromArgb(16, 185, 129));
+            LogInfo("Las tres lecturas están listas. Pulse Guardar empadronamiento para enviar.");
             UpdateUiState();
         }
 
-        private async Task SendEnrollmentAsync(byte[] template)
+        private async void btnSaveEnrollment_Click(object sender, EventArgs e)
         {
-            if (_isSending) return;
+            if (_isSending || _isContactingBackend || _enrollmentTarget is not { } target || _pendingTemplate is not { } template)
+                return;
+
+            var session = _session;
+            if (session == null || session.ExpiresAt <= DateTimeOffset.UtcNow || session.Username != target.OperatorCode)
+            {
+                SetCaptureState("Vuelva a iniciar sesión con la cuenta de la captura", Color.FromArgb(245, 158, 11));
+                btnSession.Focus();
+                return;
+            }
+
             _isSending = true;
+            SetCaptureState("Guardando empadronamiento...", Color.FromArgb(59, 130, 246));
             UpdateUiState();
 
             try
             {
                 string baseUrl = txtApiUrl.Text.Trim();
-                if (!long.TryParse(txtStudentId.Text.Trim(), out long studentId) || studentId <= 0)
-                {
-                    LogWarn("studentId inválido. No se pudo enviar.");
-                    SetCaptureState("studentId inválido", Color.FromArgb(239, 68, 68));
-                    return;
-                }
-
-                int fingerIndex = cmbFingerSlot.SelectedIndex;
-                using var client = new BackendClient(baseUrl);
-                var (ok, msg) = await client.EnviarTemplateAsync(studentId, fingerIndex, template);
+                using var client = new BackendClient(baseUrl, session.AccessToken);
+                var (ok, msg) = await client.EnviarTemplateAsync(
+                    target.StudentCode, target.OperatorCode, target.Finger.Code, REGISTER_FINGER_COUNT, template);
+                if (IsDisposed) return;
 
                 if (ok)
                 {
+                    Array.Clear(template);
+                    _pendingTemplate = null;
+                    _enrollmentSaved = true;
                     SetBackendStatus(true, "Backend: Disponible");
-                    SetCaptureState("Empadronamiento enviado correctamente", Color.FromArgb(16, 185, 129));
+                    ShowEnrollmentReview(target, "Empadronamiento guardado");
+                    SetCaptureState("Empadronamiento guardado", Color.FromArgb(16, 185, 129));
                     LogInfo(msg);
                 }
                 else
                 {
                     SetBackendStatus(false, "Backend: Error envío");
-                    SetCaptureState("Fallo al enviar al backend", Color.FromArgb(239, 68, 68));
+                    SetCaptureState("No se confirmó el guardado", Color.FromArgb(239, 68, 68));
                     LogWarn(msg);
                 }
             }
             catch (Exception ex)
             {
+                if (IsDisposed) return;
                 SetBackendStatus(false, "Backend: Error");
-                SetCaptureState("Error enviando al backend", Color.FromArgb(239, 68, 68));
-                LogError("Excepción enviando template al backend.", ex);
+                SetCaptureState("No se confirmó el guardado", Color.FromArgb(239, 68, 68));
+                LogError("Verifique el registro en el backend antes de volver a enviar.", ex);
             }
             finally
             {
                 _isSending = false;
-                UpdateUiState();
+                if (!IsDisposed) UpdateUiState();
             }
         }
 
@@ -563,7 +731,6 @@ namespace PresenciaBiometricAgent
             _fpWidth = 0;
             _fpHeight = 0;
             _registerCount = 0;
-            _cbRegTmp = 0;
 
             SetReaderStatus(false, "Lector: Desconectado");
             SetCaptureState("Esperando inicialización", Color.FromArgb(245, 158, 11));
@@ -622,16 +789,41 @@ namespace PresenciaBiometricAgent
             lblCaptureState.ForeColor = color;
         }
 
+        private void ShowEnrollmentReview(EnrollmentTarget target, string status)
+        {
+            txtEnrollmentReview.Lines = [
+                $"{target.StudentName} ({target.StudentCode})",
+                $"Dedo: {target.Finger.Label}",
+                status
+            ];
+        }
+
         private void UpdateUiState()
         {
             if (InvokeRequired) { BeginInvoke(UpdateUiState); return; }
             bool connected = _devHandle != IntPtr.Zero;
+            bool pending = _pendingTemplate != null;
+            bool busy = _isSending || _isContactingBackend;
+            bool formLocked = busy || _isRegistering || pending || _enrollmentSaved;
             btnInitReader.Enabled = !connected;
-            btnCloseReader.Enabled = connected;
+            btnCloseReader.Enabled = connected && !busy && !_isRegistering && !pending;
             btnSaveBmp.Enabled = connected;
-            btnCaptureAndSend.Enabled = connected && !_isSending;
-            txtStudentId.Enabled = !_isSending;
-            cmbFingerSlot.Enabled = !_isSending;
+            btnStartEnrollment.Visible = !pending;
+            btnStartEnrollment.Enabled = !busy && !_isRegistering && (connected || _enrollmentSaved);
+            btnStartEnrollment.Text = _enrollmentSaved ? "Nuevo empadronamiento" : "Iniciar empadronamiento";
+            btnSaveEnrollment.Visible = pending;
+            btnSaveEnrollment.Enabled = pending && !busy;
+            btnRepeatCapture.Visible = pending;
+            btnRepeatCapture.Enabled = pending && connected && !busy;
+            btnClearForm.Visible = !_enrollmentSaved;
+            btnClearForm.Enabled = !busy;
+            btnClearForm.Text = _isRegistering || pending ? "Cancelar captura" : "Limpiar";
+            txtStudentCode.Enabled = !formLocked;
+            cmbFingerSlot.Enabled = !formLocked;
+            txtApiUrl.Enabled = !busy && !_isRegistering && !pending && _session == null;
+            btnCheckBackend.Enabled = !busy && !_isRegistering;
+            btnSession.Enabled = !busy && !_isRegistering;
+            btnSession.Text = _session == null ? "Iniciar sesión" : "Cerrar sesión";
         }
 
         private void LogInfo(string message) => Log("INFO", message, Color.FromArgb(148, 163, 184));

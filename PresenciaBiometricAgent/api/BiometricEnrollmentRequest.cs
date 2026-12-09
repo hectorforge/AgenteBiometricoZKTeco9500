@@ -4,13 +4,19 @@ namespace PresenciaBiometricAgent.api
 {
     public class BiometricEnrollmentRequest
     {
-        [JsonPropertyName("studentId")]
-        public long StudentId { get; set; }
+        [JsonPropertyName("studentCode")]
+        public required string StudentCode { get; init; }
 
-        [JsonPropertyName("fingerIndex")]
-        public int FingerIndex { get; set; }
+        [JsonPropertyName("operatorCode")]
+        public required string OperatorCode { get; init; }
 
-        [JsonPropertyName("templateBase64")]
-        public string TemplateBase64 { get; set; } = string.Empty;
+        [JsonPropertyName("fingerCount")]
+        public int FingerCount { get; init; }
+
+        [JsonPropertyName("registeredFinger")]
+        public required string RegisteredFinger { get; init; }
+
+        [JsonPropertyName("biometricTemplateBase64")]
+        public required string BiometricTemplateBase64 { get; init; }
     }
 }
