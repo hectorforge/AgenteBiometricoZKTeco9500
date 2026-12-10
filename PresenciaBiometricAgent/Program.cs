@@ -23,7 +23,7 @@ namespace PresenciaBiometricAgent
 
             void ShowLogin(string baseUrl)
             {
-                var login = new LoginDialog(baseUrl);
+                var login = new LoginDialog(baseUrl, "Enrolamiento de huellas");
                 login.SignedIn += (url, session) =>
                 {
                     var enrollment = new Form1(url, session);

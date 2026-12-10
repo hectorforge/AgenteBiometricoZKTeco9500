@@ -66,8 +66,10 @@ namespace PresenciaBiometricAgent.api
             var body = await ReadResponseAsync<LoginDetails>(response);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
                 return (null, "No se pudo iniciar sesión. Revisa tu usuario y contraseña.");
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+                return (null, "El backend rechazó el acceso. Pide al administrador que revise tu cuenta.");
             if (!response.IsSuccessStatusCode || body?.IsSuccess != true)
-                return (null, ErrorMessage(response, body?.Message));
+                return (null, "El backend no pudo validar la sesión. Verifica la URL y vuelve a intentar.");
 
             var details = body.Details;
             string? operatorCode = details?.User?.Username;
