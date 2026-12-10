@@ -18,5 +18,8 @@ namespace PresenciaBiometricAgent.api
 
         [JsonPropertyName("biometricTemplateBase64")]
         public required string BiometricTemplateBase64 { get; init; }
+
+        [JsonPropertyName("comparisonRevision")]
+        public required long ComparisonRevision { get; init; }
     }
 }

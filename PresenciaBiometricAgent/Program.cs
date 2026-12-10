@@ -17,7 +17,29 @@ namespace PresenciaBiometricAgent
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
 
             ApplicationConfiguration.Initialize();
-            Application.Run(new Form1());
+            using var context = new ApplicationContext();
+            ShowLogin("http://localhost:8080");
+            Application.Run(context);
+
+            void ShowLogin(string baseUrl)
+            {
+                var login = new LoginDialog(baseUrl);
+                login.SignedIn += (url, session) =>
+                {
+                    var enrollment = new Form1(url, session);
+                    enrollment.SignedOut += () => ShowLogin(url);
+                    ShowForm(enrollment);
+                };
+                ShowForm(login);
+            }
+
+            void ShowForm(Form next)
+            {
+                var previous = context.MainForm;
+                context.MainForm = next;
+                next.Show();
+                previous?.Close();
+            }
         }
 
         private static void OnThreadException(object sender, ThreadExceptionEventArgs e)

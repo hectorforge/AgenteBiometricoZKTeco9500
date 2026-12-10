@@ -17,6 +17,8 @@ namespace PresenciaBiometricAgent.api
             {
                 throw new ArgumentException("Ingrese una URL válida del backend, por ejemplo http://localhost:8080.");
             }
+            if (address.Scheme != Uri.UriSchemeHttps && !address.IsLoopback)
+                throw new ArgumentException("Usa HTTPS si el backend está en otro equipo.");
 
             string apiUrl = address.AbsoluteUri.TrimEnd('/');
             if (!address.AbsolutePath.TrimEnd('/').EndsWith("/api/v1", StringComparison.Ordinal))
@@ -62,6 +64,8 @@ namespace PresenciaBiometricAgent.api
         {
             using var response = await _httpClient.PostAsJsonAsync("auth/login", new { username, password });
             var body = await ReadResponseAsync<LoginDetails>(response);
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                return (null, "No se pudo iniciar sesión. Revisa tu usuario y contraseña.");
             if (!response.IsSuccessStatusCode || body?.IsSuccess != true)
                 return (null, ErrorMessage(response, body?.Message));
 
@@ -72,6 +76,12 @@ namespace PresenciaBiometricAgent.api
                 || details.ExpiresIn <= 0)
             {
                 return (null, "La respuesta de inicio de sesión no contiene los datos de la cuenta.");
+            }
+
+            if (details.User?.Role is not ("OPERATOR" or "ADMINISTRATOR"))
+            {
+                await LogoutAsync(details.RefreshToken);
+                return (null, "Esta cuenta no tiene permiso para enrolar huellas.");
             }
 
             return (new BackendSession(details.AccessToken, details.RefreshToken, operatorCode,
@@ -87,8 +97,22 @@ namespace PresenciaBiometricAgent.api
                 : (false, ErrorMessage(response, body?.Message));
         }
 
-        public async Task<(bool Success, string Message)> EnviarTemplateAsync(
-            string studentCode, string operatorCode, string registeredFinger, int fingerCount, byte[] templateBytes)
+        public async Task<(TemplateSnapshot? Snapshot, string Message)> GetComparisonTemplatesAsync()
+        {
+            using var response = await _httpClient.GetAsync("biometric-enrollments/comparison-templates");
+            var body = await ReadResponseAsync<TemplateSnapshot>(response);
+            if (response.IsSuccessStatusCode && body?.IsSuccess == true
+                && body.Details is { Revision: >= 0, Templates: not null } snapshot)
+            {
+                return (snapshot, string.Empty);
+            }
+
+            return (null, ProtectedRequestError(response, body?.Message));
+        }
+
+        public async Task<(bool Success, bool NeedsComparison, string Message)> EnviarTemplateAsync(
+            string studentCode, string operatorCode, string registeredFinger, int fingerCount, byte[] templateBytes,
+            long comparisonRevision)
         {
             var payload = new BiometricEnrollmentRequest
             {
@@ -96,22 +120,24 @@ namespace PresenciaBiometricAgent.api
                 OperatorCode = operatorCode,
                 FingerCount = fingerCount,
                 RegisteredFinger = registeredFinger,
-                BiometricTemplateBase64 = Convert.ToBase64String(templateBytes)
+                BiometricTemplateBase64 = Convert.ToBase64String(templateBytes),
+                ComparisonRevision = comparisonRevision
             };
 
             using var response = await _httpClient.PostAsJsonAsync("biometric-enrollments", payload);
             var body = await ReadResponseAsync<EnrollmentDetails>(response);
             if (!response.IsSuccessStatusCode)
-                return (false, ProtectedRequestError(response, body?.Message));
+                return (false, response.StatusCode == HttpStatusCode.Conflict,
+                    ProtectedRequestError(response, body?.Message));
 
             if (response.StatusCode == HttpStatusCode.Created && body?.IsSuccess == true
                 && body.Details?.StudentCode == studentCode && body.Details.OperatorCode == operatorCode
                 && body.Details.StudentBiometricallyEnrolled)
             {
-                return (true, body.Message ?? "Empadronamiento biométrico confirmado.");
+                return (true, false, body.Message ?? "Empadronamiento biométrico confirmado.");
             }
 
-            return (false, "La respuesta del backend no confirmó el empadronamiento del estudiante.");
+            return (false, false, "La respuesta del backend no confirmó el empadronamiento del estudiante.");
         }
 
         private static async Task<ApiResponse<T>?> ReadResponseAsync<T>(HttpResponseMessage response)
@@ -138,8 +164,10 @@ namespace PresenciaBiometricAgent.api
         public void Dispose() => _httpClient.Dispose();
 
         public sealed record StudentDetails(Guid Id, string FirstNames, string LastNames);
+        public sealed record ComparisonTemplate(Guid StudentId, byte[] Template);
+        public sealed record TemplateSnapshot(long? Revision, ComparisonTemplate[] Templates);
         private sealed record ApiResponse<T>(bool IsSuccess, int Status, string? Message, T? Details);
-        private sealed record LoginUser(string? Username);
+        private sealed record LoginUser(string? Username, string? Role);
         private sealed record LoginDetails(string? AccessToken, string? RefreshToken, long ExpiresIn, LoginUser? User);
         private sealed record EnrollmentDetails(string StudentCode, string OperatorCode, bool StudentBiometricallyEnrolled);
     }
